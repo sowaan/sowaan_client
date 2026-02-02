@@ -17,10 +17,7 @@ def bootstrap_site(**kwargs):
     if "kwargs_b64" in kwargs:
         decoded = base64.b64decode(kwargs["kwargs_b64"]).decode()
         kwargs = json.loads(decoded)
-    
-    # --------------------------------------------------
-    # Extract arguments safely
-    # --------------------------------------------------
+
     company_name = kwargs.get("company_name")
     abbr = kwargs.get("abbr")
     country = kwargs.get("country")
@@ -30,30 +27,26 @@ def bootstrap_site(**kwargs):
     package = kwargs.get("package")
     branding = kwargs.get("branding")
 
-    frappe.logger("provisioning").info(
-        f"[BOOTSTRAP] branding payload received: {bool(kwargs.get('branding'))}"
-    )
-    frappe.logger("provisioning").info(
-        f"[BOOTSTRAP] branding keys: {list((kwargs.get('branding') or {}).keys())}"
-    )
+    required = {
+        "company_name": company_name,
+        "abbr": abbr,
+        "country": country,
+        "currency": currency,
+        "package": package,
+    }
 
-    if not company_name or not abbr:
-        frappe.throw("Missing required company details")
+    missing = [k for k, v in required.items() if not v]
+    if missing:
+        frappe.throw(f"Missing required fields: {', '.join(missing)}")
 
     frappe.set_user("Administrator")
 
-    # --------------------------------------------------
-    # Idempotency: Company already exists
-    # --------------------------------------------------
     if frappe.db.exists("Company", company_name):
         return {
             "company": company_name,
             "status": "already_exists",
         }
 
-    # --------------------------------------------------
-    # Setup Wizard
-    # --------------------------------------------------
     company = run_setup_wizard(
         company_name=company_name,
         abbr=abbr,
@@ -62,11 +55,7 @@ def bootstrap_site(**kwargs):
         user_email=user_email,
     )
 
-    # --------------------------------------------------
-    # User creation
-    # --------------------------------------------------
     generated_password = None
-
     if not user_password:
         generated_password = frappe.generate_hash(length=12)
         user_password = generated_password
@@ -78,16 +67,10 @@ def bootstrap_site(**kwargs):
         user_password=user_password,
     )
 
-    # --------------------------------------------------
-    # System setup
-    # --------------------------------------------------
     ensure_warehouse_types()
     ensure_default_taxes(company, country)
     ensure_tax_categories(company, country)
 
-    # --------------------------------------------------
-    # Branding (failsafe)
-    # --------------------------------------------------
     if branding:
         try:
             apply_branding(company, branding)
@@ -95,20 +78,18 @@ def bootstrap_site(**kwargs):
             frappe.logger("provisioning").exception(
                 "Branding failed — continuing without branding"
             )
-            
 
     frappe.db.commit()
 
-    frappe.logger("provisioning").info(
-        f"Provisioned company {company_name} with package {package}"
-    )
-
-    # --------------------------------------------------
-    # Return to provisioning layer
-    # --------------------------------------------------
-    return {
+    response = {
         "company": company.name,
         "user_email": user_email,
     }
 
+    if generated_password:
+        response.update({
+            "temporary_password": generated_password,
+            "force_password_change": True,
+        })
 
+    return response
